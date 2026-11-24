@@ -121,7 +121,7 @@ import type { ColumnDef } from '@tanstack/vue-table'
 import type { CustomerItem } from '@/api/types/customer'
 import { indexStore, levelOptions } from './store'
 import * as log from '@/utils/log'
-import * as time from '@/utils/time'
+import { parseDateTime } from '@/utils/data'
 
 const indexPage = indexStore('index')()
 const { local, remote, pickedLevel } = storeToRefs(indexPage)
@@ -154,7 +154,7 @@ const mockTip = computed(() => t(apiModeTextMap.get(import.meta.env.VITE_API_MOC
  * 这与"存 key 不存译文"是同一条纪律
  */
 const activeText = (value: string): string => {
-  const at = time.parseDateTime(value)
+  const at = parseDateTime(value)
   return at ? d(at, 'dateTime') : t('common.noValue')
 }
 

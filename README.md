@@ -252,7 +252,7 @@ DOM 副作用只在 `src/app.vue` 一处扇出（`useHead` 声明标题与 `html
 const { t, d, n } = useI18n()
 
 const activeText = (value: string): string => {
-    const at = time.parseDateTime(value)
+    const at = parseDateTime(value)
     return at ? d(at, 'dateTime') : t('common.noValue')
 }
 ```
@@ -267,7 +267,7 @@ const activeText = (value: string): string => {
 两个必须钉死的地方：
 
 - **显示时区**。`datetimeFormats` 每一项都带 `timeZone: 'Asia/Shanghai'`。不钉就跟着运行环境走：Node 侧常是 UTC、浏览器是用户本地，同一时刻在 SSR 与水合两侧渲染成两个字符串，直接 hydration mismatch。要按访问者本地时区展示，前提是 `platform` 先把时区从客户端带到服务端。
-- **时间串的解析**。后端给 `2026-11-05 14:23:45+0800` 这种"可读但非 ISO"的串，不能直接 `new Date(value)`：规范只要求引擎认 `YYYY-MM-DDTHH:mm:ss.sssZ`，空格分隔与无冒号偏移靠的是 V8 的宽容解析，Safari 给 `Invalid Date`。统一走 `src/utils/time.ts` 的 `parseDateTime`，返回 `Date | null`。
+- **时间串的解析**。后端给 `2026-11-05 14:23:45+0800` 这种"可读但非 ISO"的串，不能直接 `new Date(value)`：规范只要求引擎认 `YYYY-MM-DDTHH:mm:ss.sssZ`，空格分隔与无冒号偏移靠的是 V8 的宽容解析，Safari 给 `Invalid Date`。统一走 `src/utils/data.ts` 的 `parseDateTime`，返回 `Date | null`。
 
   内部分工明确：**偏移换算、闰年、非法日历值交给 luxon**（`Date.UTC` 会把 2 月 30 日顺移成 3 月 2 日还不报错，luxon 的严格解析直接判非法），**形状门禁留在自己这层**——只给日期、只到分钟、偏移写成 `+9999` 这类输入 luxon 都能解出一个像样的时刻，必须先判掉。缺偏移按业务时区 `Asia/Shanghai` 解释，所以调用 luxon 必须显式传 `zone`：不传就跟系统时区走，Node 与浏览器各算一个时刻。
 

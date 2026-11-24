@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { parseDateTime } from '@/utils/time'
+import { parseDateTime } from '@/utils/data'
 
 /**
+ * utils/data 工具箱用例：后端时间串解析（原 time.spec 随 time.ts 并入 data.ts 一起归位）
+ *
  * 解析契约：后端给的是"人眼可读 + 自带偏移"的时间串，形状五花八门。
  * 用例钉的不是 Date 的行为，而是"同一条串在任何宿主上算出同一个时刻"，
  * 所以断言一律用 toISOString（UTC 绝对时刻），不依赖进程时区
