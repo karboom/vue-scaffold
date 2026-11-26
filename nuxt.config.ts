@@ -31,6 +31,16 @@ export default defineNuxtConfig({
     srcDir: 'src',
     // Tailwind + Nuxt UI 主题入口：没有这个文件，产物里一张 CSS 都不会生成
     css: ['~/main.css'],
+    features: {
+        /**
+         * 关掉 Nuxt 默认的 SSR 样式内联（true 会把本次渲染命中的样式块写进 head）。
+         * 主题样式全在 ~/main.css → 外链 entry.css 里，内联那份只是把同样的工具类换成
+         * `[data-v-xxx]` 选择器重复下发，还捎带 Nuxt 内置 error-404/500 的 scoped 样式（每页 ~4.7KB 死重）。
+         * 实测首页 HTML 32.9KB→27.7KB（gz 7.6KB→6.5KB），内联块 6 个 15.3KB → 2 个 10KB；
+         * 剩下的 2 块是 Nuxt UI 运行期注入（colors 变量表 + 图标 layer），不受本开关影响。
+         */
+        inlineStyles: false,
+    },
     // import.meta.env.VITE_* 取仓库根的 .env
     vite: {
         envDir: root,
