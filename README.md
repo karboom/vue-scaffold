@@ -647,7 +647,10 @@ nginx 听 80，带内容 hash 的 `/_nuxt/` 由它直发（一年 `immutable` + 
 | `deploy/nginx.conf` | `/_nuxt/` 一年 immutable，命中 `.gz` 走 `gzip_static`；`public/` 目录下有实体文件的请求按磁盘直发（1h + must-revalidate，无 hash 不能吃 immutable）；其余一律 `proxy_pass` 给 Nitro，HTML 不带 `Cache-Control`（指针不可缓存） |
 | `deploy/entrypoint.sh` | 双进程编排：起 node 与 nginx，`wait -n` 任一退出即整体收摊（不然 node 崩了容器会以 502 姿势"活着"到下个健康检查周期）；`bash` 因此进镜像，busybox ash 没有 `wait -n` |
 | `deploy/cache.Dockerfile` / `make_cache.sh` | 只有 `npm ci` 的依赖层。**镜像内已不再装依赖**，除非 CI 直接拿它当构建环境基座，否则已无消费方，可以删 |
-| `deploy/upload_oss.sh` | **另一条发布路**（整站静态落 OSS/CDN），与镜像部署互不相干，不进本 Dockerfile |
+| `deploy/upload_s3.sh` | **另一条发布路**（整站静态落对象存储/CDN），走 rclone 的 S3 协议，OSS / COS / MinIO / RustFS 通用；与镜像部署互不相干，不进本 Dockerfile |
+| `deploy/upload_oss.sh` | 同一条发布路的 ossutil 旧版（只认阿里云），保留给已有 CI；新接的桶用 `upload_s3.sh` |
+| `deploy/deploy_k8s.sh` | 镜像发布路的收尾：解 `$KUBECF` 成 kubeconfig、`source /tmp/make_product_result` 取上游变量，`kubectl set image` 滚动到 `$DEPLOY_IMG` |
+| `deploy/install_tools.sh` | rclone / ossutil / kubectl 三个发布期 CLI 的**唯一获取处**（上面三个脚本各自 `source` 它，也可单独执行给 CI 预热）；缓存目录 `TOOLS_HOME`，判据、钉版、原子落盘的理由都写在那里 |
 
 - `ssr` 的开关真源在 `nuxt.config.ts`（`ssr: process.env.NUXT_SSR !== 'false'`）：别指望只设环境变量就切形态。
 - 页面、深链、兜底页的状态码语义都在 Nitro；未知路径同样反代，不由 nginx 直接命中文件。
@@ -660,7 +663,7 @@ nginx 听 80，带内容 hash 的 `/_nuxt/` 由它直发（一年 `immutable` + 
 版本隔离由外层做，构建产物本身不带版本前缀（Nuxt 默认 `/_nuxt/`，chunk 文件名自带内容 hash）：
 
 - **镜像形态**（`make_product.sh`）：tag 就是 `${GIT_COMMIT}-${ssr|csr}[-mf]`（`VITE_MF=provider` 时追加 `-mf`），回退 = 拉旧 tag 起容器。同镜像内不共存多版本，也就不需要 URL 段区分。
-- **OSS/CDN 形态**（`upload_oss.sh`）：整包上传到 `$CDN_HOST/<hash>/`，运行期把 `NUXT_APP_CDN_URL=<CDN_HOST>/<hash>/` 传给 Nitro——`app.cdnURL` 会把 HTML 里的 `/_nuxt/xxx.js` 改写成 `$CDN_HOST/<hash>/_nuxt/xxx.js`。回退 = 改环境变量重启，旧目录留在桶里。
+- **对象存储/CDN 形态**（`upload_s3.sh` / `upload_oss.sh`）：整包上传到 `$CDN_HOST/<hash>/`，运行期把 `NUXT_APP_CDN_URL=<CDN_HOST>/<hash>/` 传给 Nitro——`app.cdnURL` 会把 HTML 里的 `/_nuxt/xxx.js` 改写成 `$CDN_HOST/<hash>/_nuxt/xxx.js`。回退 = 改环境变量重启，旧目录留在桶里。
 - 指针指向盘上没有的版本时是**干净 404**（不是 HTML 兜底），叠加 Nuxt 默认 `experimental.emitRouteChunkError: "automatic"`（内置 `nuxt:chunk-reload`），旧会话撞缺失 chunk 会 `reloadNuxtApp({ persistState: true })` 自动升级到新版。
 - 联邦 provider 形态下 `remoteEntry.js` 落在 `/_nuxt/remoteEntry.js`，宿主的 `NUXT_PUBLIC_MF_HOSTS` 直接写该路径；e2e 与 Docker 形态都同一路径。
 
@@ -676,8 +679,14 @@ SSR=false DOCKER_REPO=... bash deploy/make_product.sh    # → front-web:<hash>-
 VITE_MF=provider bash deploy/make_product.sh             # → front-web:<hash>-ssr-mf（多出 remoteEntry.js）
 docker run --init -p 3173:80 -e NUXT_PUBLIC_MF_HOSTS=name@url front-web:<hash>-ssr
 
-# 纯静态/OSS 那条路（独立方案，不经 Docker）：generate 出整站 HTML 再按目录上传
-npm run generate && UPLOAD_DIR=... bash deploy/upload_oss.sh
+# 纯静态/对象存储那条路（独立方案，不经 Docker）：generate 出整站 HTML 再按目录上传
+npm run generate && UPLOAD_DIR=... bash deploy/upload_oss.sh                     # ossutil，只认阿里云
+S3_ENDPOINT=... S3_BUCKET=... S3_DIR=/<hash>/ S3_ENTRY_DIR=/ bash deploy/upload_s3.sh  # rclone，任意 S3 兼容端点
+
+# `upload_oss.sh` / `upload_s3.sh` / `deploy_k8s.sh` 要用的 CLI 不在各自脚本里装，统一由 install_tools.sh 取
+# （source 它只定义函数）；CI 也可以前置一步先预热缓存——命中的直接跳过，重复执行无害
+bash deploy/install_tools.sh                # rclone / ossutil / kubectl 全装
+bash deploy/install_tools.sh kubectl        # 只装指定的（可并列多个）
 ```
 
 脚本一律**从仓库根执行**（构建上下文是根，Dockerfile 路径写作 `deploy/Dockerfile`）。
@@ -692,6 +701,37 @@ npm run generate && UPLOAD_DIR=... bash deploy/upload_oss.sh
 | `CDN_URL` | 否 | 资源前缀的部署侧别名，export 成 `VITE_CDN_URL`（常见 `$CDN_HOST/$hash/`，前提是资源已传上 CDN）；留空 = 同源。路由基与它分开，走 `VITE_BASE_URL` |
 | `NUXT_PUBLIC_MF_HOSTS` | — | **不由脚本传**：运行期变量，`docker run -e` / 编排注入——远程换版不重建宿主镜像，这正是把它留在运行期的原因 |
 | `GIT_COMMIT` / `SKIP_GIT_CHECK` | 否 | 指定 commit hash / 跳过"本地有未提交文件禁止构建"的门禁 |
+
+`deploy/upload_s3.sh` 是纯静态那条路的 S3 兼容写法（rclone），目录与缓存语义跟 `upload_oss.sh` 一致：非 HTML 进 `$S3_DIR` 打一年 `max-age`，HTML 进 `$S3_ENTRY_DIR` 打 `no-cache`。
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `S3_ENDPOINT` | 是 | 端点，可带 `http://`（自建明文）；**内网就写内网端点**，脚本不猜 `-internal` 后缀；旧名 `TARGET_HOST` |
+| `S3_BUCKET` | 是 | 只填桶名，路径写进目录变量；旧名 `TARGET_BUCKET` |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 是 | 旧名 `ACCESS_KEY` / `ACCESS_SECRET` |
+| `S3_DIR` / `S3_ENTRY_DIR` | 是 | 版本资源目录 / 入口 HTML 目录（缺前导 `/` 会自动补）；旧名 `UPLOAD_DIR` / `UPLOAD_ENTRY_DIR` |
+| `DIST_DIR` | 否 | 产物目录，默认 `./dist`（generate 也可直接指 `.output/public`） |
+| `S3_PROVIDER` | 否 | rclone 的 S3 provider 名，默认 `Other`（纯 S3 协议：MinIO / RustFS / Ceph / SeaweedFS）；阿里云填 `Alibaba` |
+| `S3_FORCE_PATH_STYLE` | 否 | 默认 `true`。**阿里云必须传 `false`**：OSS 拒绝 path-style 请求（实测 `SecondLevelDomainForbidden: Please use virtual hosted style to access`） |
+| `S3_TRANSFERS` | 否 | 文件级并发（默认 16，checkers 取两倍）；要调分片阈值、区域之类，直接改脚本里的 `RCLONE_CONFIG_S3UPLOAD_*` |
+| `S3_DRY_RUN` | 否 | 带 `--dry-run` 空跑一遍，用来看"哪些文件会落到哪个 key" |
+| rclone 本体 | 否 | 不在本脚本里取包：`source deploy/install_tools.sh` + `ensure_rclone`，二进制路径从 `${RCLONE_BIN}` 拿（缓存目录 `TOOLS_HOME`，判据与钉版的理由见下节） |
+
+两个实现上的坑（实测）：rclone 的连接字符串 `:s3,endpoint=host:9000,...:` 会被 endpoint 里的冒号撞上它自己的分隔符，host 被切坏后报 `is a file not a directory`，所以 remote 和 backend 参数全走 `RCLONE_CONFIG_S3UPLOAD_*` 环境变量；`no_check_bucket` 必须为真——桶不存在（多半是端点或桶名写错）时 rclone 会顺手发 `CreateBucket`。
+
+`deploy/install_tools.sh` 是 rclone / ossutil / kubectl 三个发布期 CLI 的唯一获取处：上面三个脚本 `source` 它再调 `ensure_rclone` / `ensure_ossutil` / `ensure_kubectl`（被 source 时只定义函数，脚本级 `set -e` 与安装动作只在独立执行那条路径上发生），装完导出 `<TOOL>_BIN` 绝对路径供调用方使用。落盘只有一条路径、没有中间文件，靠两条实测来的规矩兜住：
+
+- 缓存判据是**跑一次认它的输出**：本机实测 0 字节但带执行位的文件跑起来是"无输出 + 退 0"，只看 `-x` 或退出码都会把坏缓存当好缓存，接着整条上传静默空跑（PUT 数为 0、脚本还退 0）。PATH 里现成的同名命令不参与判断——基座自带的版本不可控，让它抢先命中等于绕开下面的钉版。
+- 验不过就地删掉再重下：坏文件留着下次照样过不了判据，纯属白跑。半截状态因此进不了缓存，重跑天然幂等，不需要 `.part` 那套两段式落盘。curl 的 `--retry` 覆盖不了 error 56（recv failure），必须配 `--retry-all-errors`（curl ≥ 7.71）；而重试仍可能拿到截断响应，所以下完还得再认一次输出。取 zip 时内层目录带版本号（`current.zip` 解出 `rclone-v1.76.0-linux-amd64/`），解包路径只能走通配 `*/rclone`——硬拼目录名会 `filename not matched` 并静默产出空文件；重定向出来的文件没有执行位（644），必须先 `chmod` 才谈得上"能不能跑"。
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `TOOLS_HOME` | 否 | 二进制缓存目录，默认 `/root/.cache`（CI 容器以 root 跑，这一层还能随缓存留存）；取代原先各自的 `RCLONE_HOME` / `KUBECTL_HOME` |
+| `KUBECTL_VERSION` | 否 | 默认钉 `v1.37.3`：**必须钉精确版本**——`dl.k8s.io` 把 `stable` 拼进二进制路径实测 404（只有 `/release/stable.txt` 支持通道名），且 kubectl 与集群差 1 个 minor 以上不保证兼容 |
+| `OSSUTIL_VERSION` | 否 | 默认 `1.7.18`：留在 v1 是因为 `upload_oss.sh` 用的是 `cp --meta` 这套 v1 参数（v2 不兼容），而 `1.7.19` 已 404（实测） |
+| `RCLONE_URL` / `KUBECTL_URL` / `OSSUTIL_URL` | 否 | 内网 CI 整体覆盖取包地址。rclone 默认取 `rclone-current-linux-amd64.zip` 而**不钉版本**：官方只发 zip、且镜像会清掉旧版本目录（实测 v1.67.3 已 404）；旧名 `RCLONE_DOWNLOAD_BASE` 继续兼容 |
+| 架构 | — | 钉死 amd64，就在文件顶部那三行 URL 上，要换直接改行（取 zip 那条另需 `unzip`，alpine 是 `apk add unzip`） |
+| 可用性 | — | 装完软链进 `/usr/local/bin`：CI 里 `export` 出去的 PATH 活不出单个脚本/步骤，靠软链后续步骤才敲得动裸命令；非 root 链不动时退回本轮 PATH |
 
 `deploy/make_cache.sh` 推送依赖缓存镜像（`DOCKER_REPO` 必填，可选 `REGISTRY_USER` / `REGISTRY_PASS`）。运行镜像已不在容器内装依赖，这个脚本只在 CI 自身要预热 `node_modules` 时才成立。
 

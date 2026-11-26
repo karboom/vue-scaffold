@@ -28,27 +28,24 @@ else
 fi
 
 
-if [ ! -f /tmp/ossutil ]; then
-    echo "ossutil命令未找到，正在下载并解压..."
-
-    wget https://gosspublic.alicdn.com/ossutil/1.7.13/ossutil64 && mv ossutil64 /tmp/ossutil && chmod u+x /tmp/ossutil
-
-    echo "ossutil 命令下载并解压完成！"
-else
-    echo "ossutil 命令已存在，无需下载。"
-fi
+# ossutil 的获取统一走 deploy/install_tools.sh：钉 v1（下面用的是 `cp --meta` 这套 v1 参数）、
+# 跑一次认输出才算命中，验不过就地删掉重下。原来的 wget + /tmp/ossutil 只认"文件在不在"，
+# 半截文件会被当好货一路静默失败。
+source "$(dirname "${BASH_SOURCE[0]}")/install_tools.sh"
+ensure_ossutil || exit 1
+ossutil_bin=${OSSUTIL_BIN}
 
 
 echo "上传 dist 到 oss://${oss_bucket}${oss_dir}"
 # 上传所有内容
-/tmp/ossutil cp -rf -j 1000 --meta "Cache-Control: public, max-age=31536000" -i ${oss_key} -k ${oss_secret} -e "${oss_host}" ./dist oss://${oss_bucket}${oss_dir}
+"${ossutil_bin}" cp -rf -j 1000 --meta "Cache-Control: public, max-age=31536000" -i ${oss_key} -k ${oss_secret} -e "${oss_host}" ./dist oss://${oss_bucket}${oss_dir}
 # 上传失败报错
 if [ $? != 0 ]; then
 exit 1
 fi
 
 # 上传环境占位符
-/tmp/ossutil cp -rf --include "*.html" --disable-dir-object --meta "Cache-Control:no-cache" -i ${oss_key} -k ${oss_secret} -e "${oss_host}" ./dist oss://${oss_bucket}${oss_entry_dir}
+"${ossutil_bin}" cp -rf --include "*.html" --disable-dir-object --meta "Cache-Control:no-cache" -i ${oss_key} -k ${oss_secret} -e "${oss_host}" ./dist oss://${oss_bucket}${oss_entry_dir}
 # 上传失败报错
 if [ $? != 0 ]; then
 exit 1
