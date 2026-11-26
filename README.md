@@ -98,7 +98,7 @@ src/（页面 / 组件 / store / api / i18n / utils）
 | 要动的 | 怎么做 | 不需要动的 |
 |---|---|---|
 | 接口实现 | `types/<domain>.ts` 先行，补 `real/<domain>.ts`，mock 跟着同签名改（`typeof Real.fn` 会在校验） | 页面与 store：仍从 `@/api/<domain>` 导入，不感知实现 |
-| 数据来源 | `VITE_API_MOCK=off`、`VITE_API_BASE` 指真后端 | `http` 实例与 handler：token 注入、401、遥测已在 `plugins/http.ts` 注册 |
+| 数据来源 | `VITE_API_MOCK=off`、`VITE_API_URL` 指真后端 | `http` 实例与 handler：token 注入、401、遥测已在 `plugins/http.ts` 注册 |
 | 权限 | 原型期靠 `meta.requiresAuth` + `auth.global.ts` 拦；接真实 roles 时改这一处 | 路由与菜单结构：`labelKey` / `titleKey` 存的是 key，不是译文 |
 | 可观测 | 配 `VITE_LOG_REPORT_URL`，`log.error` 自动批量上报到监控 | 业务代码里已有的 `log.*` 调用 |
 | 首屏 | 逐页把取数从 `onMounted` 迁到 `callOnce` | `ReadData :io` 契约与页面模板 |
@@ -108,17 +108,18 @@ src/（页面 / 组件 / store / api / i18n / utils）
 
 ## 快速开始
 
-要求 Node 24+（见 `package.json` 的 `engines`，Docker 构建用 `node:24`）。
+要求 Node 26+（见 `package.json` 的 `engines`；Docker 基座 `docker.1ms.run/library/node:26-alpine`）。`.npmrc` 开了 `engine-strict`，本机 node 低于 26 时 `npm ci` 会直接拒绝——先 `nvm install 26`。
 
 ```bash
 npm ci                 # postinstall 跑 nuxt prepare，生成 .nuxt 类型
 npm run dev            # :3173，读 .env.development，默认走 mock
 npm run build          # SSR 产物 → .output/
 npm run preview        # :3173，node .output/server/index.mjs
-npm run generate       # 静态产物 → .output/public/
+npm run generate       # 另一条发布路（纯静态/OSS）的产物 → .output/public/
 
-# 验证静态托管的深链回退：直接起线上那份镜像（用的就是 deploy/nginx.conf）
-docker build -f deploy/Dockerfile --target runtime . && docker run --rm -p 3173:80 <镜像>
+# 起线上那份镜像：nginx + Nitro 双进程；镜像不构建，只装现成的 .output
+# （完整发布走 bash deploy/make_product.sh：脚本内构建 + 打镜像 + 可选推送）
+docker build -f deploy/Dockerfile . && docker run --init -p 3173:80 <镜像>
 ```
 
 ## 技术栈
@@ -140,7 +141,7 @@ docker build -f deploy/Dockerfile --target runtime . && docker run --rm -p 3173:
 - 文件路由、布局、404 兜底、组件自动注册
 - zh-CN / en-US 双语、语言偏好落盘、标题与 `<html lang>` 跟随切换
 - real / mock 双实现切换；工厂化 HTTP 实例（401、遥测、requestId、幂等键）
-- 多阶段 Dockerfile 与 OSS/CDN 发布脚本
+- 单镜像多阶段 Dockerfile（nginx + Nitro）与 OSS/CDN 发布脚本
 
 ## 目录结构
 
@@ -179,7 +180,7 @@ public/             # 原样拷到产物根目录（favicon 等）
 .aider-desk/skills  # 手工软链：ln -s ../.agents/skills .aider-desk/skills（.aider* 不入库）
 test/               # unit/ Vitest｜e2e/ Playwright（fixtures.ts + *.spec.ts + visual/ 快照基线）
 docs/llm-review.md  # LLM 评审打分与可复现 prompt
-deploy/             # 三份 Dockerfile + nginx.conf + 发布脚本
+deploy/             # 唯一 Dockerfile（nginx + Nitro）+ cache.Dockerfile + nginx.conf + entrypoint.sh + 发布脚本
 ```
 
 ## 核心概念
@@ -306,7 +307,7 @@ export const uiLocaleOf = (locale: Locale) => uiLocales[locale]
 ### 两个概念
 
 - `src/utils/http.ts`：纯基础设施，只导出 `createHttp`，不建实例、不读环境变量。
-- `src/api/client.ts`：应用默认实例，`baseURL` 取 `VITE_API_BASE`。
+- `src/api/client.ts`：应用默认实例，`baseURL` 取 `VITE_API_URL`。
 
 需要第二个后端 / 租户时，再调 `createHttp`：`createHttp({ baseURL: 'https://upload.example.com', timeout: 30000, slowRequestMs: 3000 })`。
 
@@ -356,7 +357,7 @@ export const fetchCustomerList: typeof Real.fetchCustomerList = (io, params) =>
 
 ```ts
 const http = createHttp({
-    baseURL: import.meta.env.VITE_API_BASE,
+    baseURL: import.meta.env.VITE_API_URL,
     timeout: 10000,
     slowRequestMs: 1000,
     onTelemetry: event => report(event),
@@ -454,7 +455,7 @@ export const setLogReporter = (next: LogReporter | null) => { ... }   // 未注�
 
 ## 渲染模式与 SSR
 
-默认 `ssr: true`：首屏由 Node 渲染，站内跳转仍是纯客户端。整站关掉写 `ssr: false`（纯后台项目的常见选择）；只让公开页 SSR 则按路由收窄：
+默认 `ssr: true`：首屏由 Node 渲染，站内跳转仍是纯客户端。整站关掉写 `ssr: false`（纯后台项目的常见选择），部署侧临时切则用 `NUXT_SSR=false npm run build`——`nuxt.config` 显式读它，Nuxt 本身不会拿这个变量覆盖顶层 `ssr`（实测空枪，所以真源只有一处）；只让公开页 SSR 则按路由收窄：
 
 ```ts
 routeRules: {
@@ -601,7 +602,7 @@ test/e2e/visual/pages.spec.ts     # 视觉回归基线（login / 列表 / 详情
 | 命令 | 说明 |
 |---|---|
 | `npm run dev` | 开发服务器（3173） |
-| `npm run build` | Nitro 服务端构建 → `.output/`（默认部署形态） |
+| `npm run build` | Nitro 构建 → `.output/`（唯一部署形态的产物，SSR / CSR 皆如此） |
 | `npm run build:mf` | 联邦 provider 构建（`VITE_MF=provider`）并快照到 `.mf-dist/` |
 | `npm run preview` | 跑 Nitro server（3173） |
 | `npm run generate` | 静态构建（SSG）→ `.output/public/` |
@@ -617,62 +618,82 @@ test/e2e/visual/pages.spec.ts     # 视觉回归基线（login / 列表 / 详情
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `VITE_BASE_URL` | `/` | 资源基路径；填绝对地址时构建期拆成 `app.baseURL` + `app.cdnURL` |
-| `VITE_API_BASE` | `/api` | axios `baseURL`；开 SSR 时必须绝对地址 |
+| `VITE_BASE_URL` | `/` | 路由基路径（相对路径，子路径部署填 `/sub-app/`）；资源前缀与它分开，见 `VITE_CDN_URL` |
+| `VITE_CDN_URL` | 空 | 资源前缀（绝对地址，构建期进 `app.cdnURL`）；留空 = 与页面同源，运行期 `NUXT_APP_CDN_URL` 可覆盖 |
+| `VITE_API_URL` | `/api` | axios `baseURL`；开 SSR 时必须绝对地址 |
 | `VITE_API_MOCK` | `off` | `on` 时仅 `@/api` 域实现指向 mock（传输层不替换） |
 | `VITE_WS_URL` | `/user` | socket.io 连接地址 |
-| `VITE_LOG_REPORT_URL` | 空 | `log.error` 上报地址（相对 `VITE_API_BASE` 的路径或绝对地址）；留空即关闭上报 |
+| `VITE_LOG_REPORT_URL` | 空 | `log.error` 上报地址（相对 `VITE_API_URL` 的路径或绝对地址）；留空即关闭上报 |
 | `VITE_MF` | `off` | 联邦身份开关（构建期）：`provider` 时扫描 `src/federation/*.vue` 注入 exposes；`off` 时产物与纯应用一致 |
 | `VITE_MF_HOSTS` / `NUXT_PUBLIC_MF_HOSTS` | 空 | 联邦宿主清单 `name@entryUrl` 逗号分隔；运行期变量优先，留空 = 不加载远程组件 |
+| `NUXT_SSR` | `true` | 构建期渲染形态（`false` = 纯 CSR），发布脚本的 `SSR` 变量落在这里；由 `nuxt.config` 读取，非 Nuxt 原生覆盖 |
 
 ## 构建与部署
 
-两条部署路，代码完全一样，只是产物与运行时不同：
+部署只有一份镜像：`deploy/Dockerfile` 是**单阶段装载器**——`apk add nginx bash` + `COPY .output` + 两份运行配置，产出 **nginx + Nitro 双进程**。它既不 `npm ci` 也不 `nuxt build`：发布脚本本身就执行在带 node_modules 的构建容器里，产物已在手上，镜像内再重建一遍等于把依赖层、构建耗时与 lockfile 漂移整套复制。所以 `VITE_*`、`NUXT_SSR` 全是**构建期**变量，没有一个会进 `docker build`。
 
-| 形态 | 命令 | 产物 | 运行时 |
+nginx 听 80，带内容 hash 的 `/_nuxt/` 由它直发（一年 `immutable` + 命中 `.gz` 走 `gzip_static`），其余反代给绑在 `127.0.0.1:3173` 的 Nitro。SSR / CSR 不是两套镜像，只是构建期开关。
+
+| 形态 | 怎么开 | 首屏 HTML | 运行期 `NUXT_*` 覆盖 |
 |---|---|---|---|
-| SSR（`nuxt.config` 默认） | `npm run build` | `.output/server` + `.output/public` | Node：`node .output/server/index.mjs` |
-| SSG（纯静态） | `npm run generate` | `.output/public`（每个路由一份预渲染 HTML） | 任意 CDN / nginx |
+| SSR（默认） | 不动 | 有内容（Node 渲染） | 生效 |
+| CSR | 发布时 `SSR=false bash deploy/make_product.sh`（脚本把它落成构建期 `NUXT_SSR=false`，tag 同步标 `-csr`） | 空壳 `<!--[-->`，站内再渲染 | 生效 |
 
-Docker 侧是**三份独立的构建定义**，不是一个文件的多个 `--target`：两条链路的差异（产物命令、运行镜像、配置注入时机）不一样长，分开放更好读。
+两种形态都必须由 Nitro 出 HTML：`nuxt build` 的 `.output/public` 里只有 `_nuxt/` 与 `favicon.ico`，一张 HTML 都没有，payload（含 `NUXT_PUBLIC_*`）是每请求注入的。所以 `deploy/nginx.conf` 里没有 `try_files` 静态兜底——那等于悄悄放弃运行期配置能力。
 
-| 文件 | 终点阶段 | 内容 | 用途 |
-|---|---|---|---|
-| `deploy/Dockerfile`（默认发布形态） | `runtime` | `nginx:alpine` + `.output/public` + `deploy/nginx.conf` | 静态托管；深链回退与 hash 资源长缓存已在 conf 内配好。发布只取中间层 `--target prerender` 的产物 |
-| `deploy/ssr.Dockerfile` | `runtime` | `node:24-alpine` + `.output`，`PORT=3173`，带 HEALTHCHECK | 需要内容级 SSR 或服务端路由；运行期用 `NUXT_*` 覆盖，同一镜像跨环境复用 |
-| `deploy/cache.Dockerfile` | —— | 只有 `npm ci` 的依赖层 | CI 预热镜像仓库 |
+| 文件 | 内容 |
+|---|---|
+| `deploy/Dockerfile` | 单阶段 `runtime`：`docker.1ms.run/library/node:26-alpine` + `apk add nginx bash`，然后 `COPY .output` 与 `deploy/nginx.conf`、`deploy/entrypoint.sh`；`EXPOSE 80`，Nitro 只绑回环；HEALTHCHECK 打经 nginx 的首页，node 挂→502、nginx 挂→连不上，一条判据覆盖两种故障 |
+| `deploy/nginx.conf` | `/_nuxt/` 一年 immutable，命中 `.gz` 走 `gzip_static`；`public/` 目录下有实体文件的请求按磁盘直发（1h + must-revalidate，无 hash 不能吃 immutable）；其余一律 `proxy_pass` 给 Nitro，HTML 不带 `Cache-Control`（指针不可缓存） |
+| `deploy/entrypoint.sh` | 双进程编排：起 node 与 nginx，`wait -n` 任一退出即整体收摊（不然 node 崩了容器会以 502 姿势"活着"到下个健康检查周期）；`bash` 因此进镜像，busybox ash 没有 `wait -n` |
+| `deploy/cache.Dockerfile` / `make_cache.sh` | 只有 `npm ci` 的依赖层。**镜像内已不再装依赖**，除非 CI 直接拿它当构建环境基座，否则已无消费方，可以删 |
+| `deploy/upload_oss.sh` | **另一条发布路**（整站静态落 OSS/CDN），与镜像部署互不相干，不进本 Dockerfile |
 
-代价是三份文件的 `deps` 阶段逐行同构：改 lock 或装依赖姿势必须同步改三处，否则预热缓存不再命中。
+- `ssr` 的开关真源在 `nuxt.config.ts`（`ssr: process.env.NUXT_SSR !== 'false'`）：别指望只设环境变量就切形态。
+- 页面、深链、兜底页的状态码语义都在 Nitro；未知路径同样反代，不由 nginx 直接命中文件。
+- `.dockerignore` 是反向白名单：`*` 之后只放行 `.output`、`deploy/nginx.conf`、`deploy/entrypoint.sh`（外加 `package*.json` / `.npmrc` 供 `cache.Dockerfile`）。上下文实测 12.86MB，源码、node_modules、本地 `.env` 都进不了镜像层。
+- 打包前脚本只校验 `.output/server/index.mjs` 存在——镜像既然不再构建，缺产物必须当场失败，而不是打出一个跑不起来的镜像。
+- 跨环境搬运安全：`.output` 内 0 个 `.node` 原生模块（实测），glibc 机器上构建、alpine 里运行不存在 libc 错配。
 
-- SSG 托管要配 404 回退：未知路径落 `404.html`，规则固化在 `deploy/nginx.conf`；产物文件名带内容 hash，可长缓存。
-- 静态形态的 `runtime` 阶段要 `COPY deploy/nginx.conf`，所以 `deploy` **不能**进 `.dockerignore`。
+### 版本回退
+
+版本隔离由外层做，构建产物本身不带版本前缀（Nuxt 默认 `/_nuxt/`，chunk 文件名自带内容 hash）：
+
+- **镜像形态**（`make_product.sh`）：tag 就是 `${GIT_COMMIT}-${ssr|csr}[-mf]`（`VITE_MF=provider` 时追加 `-mf`），回退 = 拉旧 tag 起容器。同镜像内不共存多版本，也就不需要 URL 段区分。
+- **OSS/CDN 形态**（`upload_oss.sh`）：整包上传到 `$CDN_HOST/<hash>/`，运行期把 `NUXT_APP_CDN_URL=<CDN_HOST>/<hash>/` 传给 Nitro——`app.cdnURL` 会把 HTML 里的 `/_nuxt/xxx.js` 改写成 `$CDN_HOST/<hash>/_nuxt/xxx.js`。回退 = 改环境变量重启，旧目录留在桶里。
+- 指针指向盘上没有的版本时是**干净 404**（不是 HTML 兜底），叠加 Nuxt 默认 `experimental.emitRouteChunkError: "automatic"`（内置 `nuxt:chunk-reload`），旧会话撞缺失 chunk 会 `reloadNuxtApp({ persistState: true })` 自动升级到新版。
+- 联邦 provider 形态下 `remoteEntry.js` 落在 `/_nuxt/remoteEntry.js`，宿主的 `NUXT_PUBLIC_MF_HOSTS` 直接写该路径；e2e 与 Docker 形态都同一路径。
+
+- 资源配置走预压缩：`nuxt.config` 的 `nitro.compressPublicAssets` 给 `.output/public` 写 `.gz`，nginx `gzip_static on` 命中直发（immutable 资源不再每请求现压）；HTML 仍由 `gzip` 现压（实测代价 nitro 段 6.3s → 8.2s，约 +1.9s）。**换基座要复核**：`nginx -V` 必须含 `--with-http_gzip_static_module`，缺了 nginx 起不来（当前 `node:26-alpine` + apk 的 nginx 1.30.8 已确认）。
 
 <details>
 <summary>发布脚本（deploy/make_product.sh / make_cache.sh）</summary>
 
 ```bash
-# 静态发布（默认，走 deploy/Dockerfile）：容器内 nuxt generate → 取 .output/public → 按 commit hash 传 CDN/OSS
-CDN_HOST=... TARGET_HOST=... TARGET_BUCKET=... bash deploy/make_product.sh
+# 镜像发布（唯一形态）：脚本内 npm run build，再把 .output 装成运行镜像；给了 DOCKER_REPO 才推送
+bash deploy/make_product.sh                              # → front-web:<hash>-ssr
+SSR=false DOCKER_REPO=... bash deploy/make_product.sh    # → front-web:<hash>-csr（构建期 NUXT_SSR=false）
+VITE_MF=provider bash deploy/make_product.sh             # → front-web:<hash>-ssr-mf（多出 remoteEntry.js）
+docker run --init -p 3173:80 -e NUXT_PUBLIC_MF_HOSTS=name@url front-web:<hash>-ssr
 
-# SSR 发布（走 deploy/ssr.Dockerfile）：容器内 nuxt build → 打运行镜像，给了 DOCKER_REPO 才推送
-RUNTIME=ssr DOCKER_REPO=... bash deploy/make_product.sh
-docker run --init -p 3173:3173 front-web:<hash>-ssr
+# 纯静态/OSS 那条路（独立方案，不经 Docker）：generate 出整站 HTML 再按目录上传
+npm run generate && UPLOAD_DIR=... bash deploy/upload_oss.sh
 ```
 
 脚本一律**从仓库根执行**（构建上下文是根，Dockerfile 路径写作 `deploy/Dockerfile`）。
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
-| `RUNTIME` | 否 | `static`（默认）或 `ssr`，选上表两份定义之一 |
-| `CDN_HOST` | static 必填 | 静态资源域名，默认用 `$CDN_HOST/$hash/` 作基路径；SSR 形态不需要 |
-| `TARGET_HOST` | static 必填 | OSS 域名 |
-| `TARGET_BUCKET` | static 必填 | OSS bucket |
-| `DOCKER_REPO` | 否 | 给了才 `docker push`（SSR 形态的运行镜像仓库） |
+| `SSR` | 否 | `true`（默认）或 `false`；落成构建期 `NUXT_SSR` 决定产物形态，tag 同步标 `-ssr` / `-csr` |
+| `NODE_IMAGE` | — | **不由脚本传**：基座真源是 `deploy/Dockerfile` 里的 `ARG NODE_IMAGE` 默认值（`docker.1ms.run/library/node:26-alpine`），要换直接改那一行；`cache.Dockerfile` 同名 ARG 需保持同版本 |
+| `DOCKER_REPO` | 否 | 给了才 `docker tag` + `docker push` |
 | `APP_NAME` / `REPO_NAME` / `PACKAGE_NAME` | 否 | 镜像与上传目录命名 |
-| `API_SERVER` | 否 | 生产接口地址 |
-| `VITE_BASE_URL` / `VITE_WS_URL` / `VITE_API_BASE` / `VITE_LOG_REPORT_URL` | 否 | 覆盖默认值 |
+| `VITE_BASE_URL` / `VITE_API_URL` / `VITE_API_MOCK` / `VITE_WS_URL` / `VITE_LOG_REPORT_URL` / `VITE_MF` | 否 | 构建期变量（见上文「环境变量」表）：脚本 export 后才 `npm run build`，显式传入优先、缺省兜底（`LOG_REPORT_URL` 留空即关上报，`VITE_MF=provider` 时 tag 追加 `-mf`） |
+| `CDN_URL` | 否 | 资源前缀的部署侧别名，export 成 `VITE_CDN_URL`（常见 `$CDN_HOST/$hash/`，前提是资源已传上 CDN）；留空 = 同源。路由基与它分开，走 `VITE_BASE_URL` |
+| `NUXT_PUBLIC_MF_HOSTS` | — | **不由脚本传**：运行期变量，`docker run -e` / 编排注入——远程换版不重建宿主镜像，这正是把它留在运行期的原因 |
+| `GIT_COMMIT` / `SKIP_GIT_CHECK` | 否 | 指定 commit hash / 跳过"本地有未提交文件禁止构建"的门禁 |
 
-`deploy/make_cache.sh` 推送依赖缓存镜像，需要 `DOCKER_REPO`，可选 `REGISTRY_USER` / `REGISTRY_PASS`；它与 `Dockerfile` 的 `deps` 阶段逐行同构，改了要同步。
+`deploy/make_cache.sh` 推送依赖缓存镜像（`DOCKER_REPO` 必填，可选 `REGISTRY_USER` / `REGISTRY_PASS`）。运行镜像已不在容器内装依赖，这个脚本只在 CI 自身要预热 `node_modules` 时才成立。
 
 </details>
 

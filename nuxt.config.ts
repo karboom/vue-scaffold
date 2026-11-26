@@ -12,13 +12,12 @@ const useMock = (process.env.VITE_API_MOCK ?? env.VITE_API_MOCK) == 'on'
 const mfProvider = (process.env.VITE_MF ?? env.VITE_MF) == 'provider'
 
 /**
- * VITE_BASE_URL 支持相对路径或 CDN 绝对地址（发布脚本会传 https://cdn.example.com/<hash>/）。
- * Nuxt 把它拆成两个字段：baseURL 只吃 pathname，cdnURL 负责资源前缀。
+ * 两个前缀分开：VITE_BASE_URL 只管路由基路径（相对路径，如 / 或 /sub-app/）；
+ * VITE_CDN_URL 只管资源前缀（绝对地址，如 https://cdn.example.com/<hash>/），留空 = 与页面同源。
+ * 资源前缀运行期仍可用 NUXT_APP_CDN_URL 覆盖（同一镜像切 CDN 不必重建）。
  */
-const rawBase = env.VITE_BASE_URL || '/'
-const resolvedBase = new URL(rawBase, 'http://localhost')
-const baseURL = resolvedBase.pathname
-const cdnURL = /^https?:\/\//.test(rawBase) ? `${resolvedBase.origin}${resolvedBase.pathname}`.replace(/\/$/, '') : ''
+const baseURL = new URL(process.env.VITE_BASE_URL ?? env.VITE_BASE_URL ?? '/', 'http://localhost').pathname
+const cdnURL = (process.env.VITE_CDN_URL ?? env.VITE_CDN_URL ?? '').replace(/\/$/, '')
 
 export default defineNuxtConfig({
     /**
@@ -27,17 +26,13 @@ export default defineNuxtConfig({
      * 部署侧临时切形态用 `NUXT_SSR=false`（发布脚本的 SSR= 变量落到这里）；
      * 必须显式读——Nuxt 不会拿 `NUXT_SSR` 覆盖顶层 `ssr`，光设环境变量是空枪（实测）。
      */
-    ssr: true,
+    ssr: process.env.NUXT_SSR != 'false',
     srcDir: 'src',
     // Tailwind + Nuxt UI 主题入口：没有这个文件，产物里一张 CSS 都不会生成
     css: ['~/main.css'],
     features: {
         /**
-         * 关掉 Nuxt 默认的 SSR 样式内联（true 会把本次渲染命中的样式块写进 head）。
-         * 主题样式全在 ~/main.css → 外链 entry.css 里，内联那份只是把同样的工具类换成
-         * `[data-v-xxx]` 选择器重复下发，还捎带 Nuxt 内置 error-404/500 的 scoped 样式（每页 ~4.7KB 死重）。
-         * 实测首页 HTML 32.9KB→27.7KB（gz 7.6KB→6.5KB），内联块 6 个 15.3KB → 2 个 10KB；
-         * 剩下的 2 块是 Nuxt UI 运行期注入（colors 变量表 + 图标 layer），不受本开关影响。
+         * 为了SEO，关掉内联
          */
         inlineStyles: false,
     },

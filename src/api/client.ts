@@ -11,7 +11,7 @@ import { sessionStore } from '@/store'
 
 // baseURL 走函数：SSR 时由宿主补绝对 origin，浏览器侧原样用相对路径
 export const http = createHttp({
-    baseURL: () => platform.apiBase(import.meta.env.VITE_API_BASE),
+    baseURL: () => platform.apiBase(import.meta.env.VITE_API_URL),
 })
 
 // AI 聊天专用连接：独立 /ai 命名空间；懒建连，首帧/登录页/单测/SSR 不会触发握手

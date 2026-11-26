@@ -4,11 +4,14 @@ import 'vue-router'
 
 declare global {
     interface ImportMetaEnv {
+        /** 路由基路径（相对路径，如 / 或 /sub-app/）；资源前缀见 VITE_CDN_URL */
         readonly VITE_BASE_URL: string
-        readonly VITE_API_BASE: string
+        /** 资源前缀（绝对地址，如 https://cdn.example.com/<hash>/）；留空 = 与页面同源 */
+        readonly VITE_CDN_URL: string
+        readonly VITE_API_URL: string
         readonly VITE_API_MOCK: string
         readonly VITE_WS_URL: string
-        /** error 日志上报地址（相对 VITE_API_BASE 的路径或绝对地址）：留空即不启用上报 */
+        /** error 日志上报地址（相对 VITE_API_URL 的路径或绝对地址）：留空即不启用上报 */
         readonly VITE_LOG_REPORT_URL: string
         /** 联邦身份开关：provider = 作为远程组件提供方（构建期消费，与 VITE_API_MOCK 同类） */
         readonly VITE_MF: string

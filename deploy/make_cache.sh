@@ -11,6 +11,7 @@ package_name=${PACKAGE_NAME:-web}
 image_full_name="${repo_name}-${package_name}:${hash}-deps"
 
 # 从仓库根执行：Dockerfile 路径相对根，构建上下文也必须是根（要 COPY package*.json）
+# 基座真源在 deploy/cache.Dockerfile 的 ARG NODE_IMAGE 默认值，与 deploy/Dockerfile 保持同版本
 docker build -t "${image_full_name}" --progress=plain -f deploy/cache.Dockerfile .
 
 if [[ -n ${REGISTRY_USER:-} && -n ${REGISTRY_PASS:-} ]]; then

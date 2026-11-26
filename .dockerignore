@@ -1,15 +1,14 @@
-node_modules
-dist
-.nuxt
-.output
-coverage
-.git
-.idea
-test
-# deploy 不能排除：runtime-static 目标要从这里取 nginx.conf
-.aider*
-.agents
-*.log
-npm-debug.log*
-# 构建期配置走 build-arg，避免本地 .env 进入镜像
-.env*
+# 镜像只接收产物与两份运行配置，不在容器内构建（见 deploy/Dockerfile 顶部约定）。
+# 反向白名单：先排除全部，再放行 COPY 用到的路径——上下文从整棵仓库缩到 ~20MB，
+# 也顺带保证源码、node_modules、.git、本地 .env 不会被卷进镜像层。
+*
+!.output
+!deploy
+!package.json
+!package-lock.json
+!.npmrc
+
+# deploy/ 里只有运行配置进镜像，发布脚本是宿主侧执行的
+deploy/*
+!deploy/nginx.conf
+!deploy/entrypoint.sh
