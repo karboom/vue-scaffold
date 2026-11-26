@@ -24,13 +24,50 @@ export default defineNuxtConfig({
     /**
      * 渲染模式开关：true = 首屏 SSR + 站内 CSR，false = 纯客户端渲染。
      * 两侧所需的适配（cookie 存储、每请求 i18n、IOCtx payload 适配）都已内置，切换不需要改其他文件。
+     * 部署侧临时切形态用 `NUXT_SSR=false`（发布脚本的 SSR= 变量落到这里）；
+     * 必须显式读——Nuxt 不会拿 `NUXT_SSR` 覆盖顶层 `ssr`，光设环境变量是空枪（实测）。
      */
     ssr: true,
     srcDir: 'src',
     // Tailwind + Nuxt UI 主题入口：没有这个文件，产物里一张 CSS 都不会生成
     css: ['~/main.css'],
     // import.meta.env.VITE_* 取仓库根的 .env
-    vite: { envDir: root },
+    vite: {
+        envDir: root,
+        environments: {
+            client: {
+                build: {
+                    rolldownOptions: {
+                        output: {
+                            /**
+                             * Rolldown 默认把「被 ≥2 个入口引用的模块」独立切块且不合并小块，
+                             * nullish / defu / tv / Presence / useForwardExpose 这些几百字节的
+                             * node_modules 内部模块都会落地成独立 chunk（实测 50 个 client js）。
+                             * 一条 vendor 规则塌成一个块；src/ 下的 pages / layouts / federation
+                             * 仍是 dynamic entry，按需加载语义不变。仅 client：服务端跑同一条规则
+                             * 会把 Nuxt 的 *-styles.mjs 虚拟模块一起吞进 vendor，nitro 二次 rollup
+                             * 报 "Could not resolve ./entry-styles-2.mjs"（实测）。
+                             * provider 构建留空：@module-federation/vite 靠 chunk 边界把 shared
+                             * 模块的入口签名烙进 remoteEntry，加规则会挪签名落点，宿主按老签名
+                             * import 拿不到，e2e federation 用例首帧渲染不出远程组件（实测）。
+                             */
+                            codeSplitting: mfProvider
+                                ? undefined
+                                : {
+                                      groups: [
+                                          {
+                                              name: 'vendor',
+                                              test: /[\\/]node_modules[\\/]/,
+                                              minSize: 20_000,
+                                          },
+                                      ],
+                                  },
+                        },
+                    },
+                },
+            },
+        },
+    },
     modules: [
         '@nuxt/ui',
         '@pinia/nuxt',
