@@ -11,7 +11,7 @@ mkdir -p ~/.kube
 echo $KUBECF | base64 --decode > ~/.kube/config
 
 # 读取上阶段输出变量
-source /tmp/make_product_result
+#source /tmp/make_product_result
 
 kubectl set image -n $DEPLOY_NS deployment/$DEPLOY_POD $DEPLOY_POD=$DEPLOY_IMG --record
 if [ $? != 0 ]; then

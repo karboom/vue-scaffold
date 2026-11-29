@@ -68,3 +68,13 @@ echo "镜像已就绪：${image_full_name}"
 # 对外只有 80：Nitro 绑回环 3173，不单独暴露；--init 负责把 SIGTERM 送给 entrypoint
 # 宿主清单不烤进镜像：NUXT_PUBLIC_MF_HOSTS 是运行期变量，-e 注入，远程换版不重建宿主镜像
 echo "本地试跑：docker run --init -p 3173:80 -e NUXT_PUBLIC_MF_HOSTS=<name@entryUrl> ${image_full_name}"
+
+
+export S3_DIR=${S3_STORAGE_PREFIX}/${repo_name}/${package_name}/${hash}
+# export S3_ENTRY_DIR=
+export DIST_DIR=.output/public
+bash deploy/upload_s3.sh
+
+
+export DEPLOY_IMG=${DEPLOY_DOCKER_REPO}/${project_name}/${image_full_name}
+bash deploy/deploy_k8s.sh

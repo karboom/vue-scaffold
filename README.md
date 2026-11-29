@@ -681,7 +681,7 @@ docker run --init -p 3173:80 -e NUXT_PUBLIC_MF_HOSTS=name@url front-web:<hash>-s
 
 # 纯静态/对象存储那条路（独立方案，不经 Docker）：generate 出整站 HTML 再按目录上传
 npm run generate && UPLOAD_DIR=... bash deploy/upload_oss.sh                     # ossutil，只认阿里云
-S3_ENDPOINT=... S3_BUCKET=... S3_DIR=/<hash>/ S3_ENTRY_DIR=/ bash deploy/upload_s3.sh  # rclone，任意 S3 兼容端点
+S3_ENDPOINT=... S3_BUCKET=... S3_ACCESS_KEY=... S3_SECRET_KEY=... S3_DIR=/<hash>/ S3_ENTRY_DIR=/ S3_PROVIDER=Other S3_FORCE_PATH_STYLE=true S3_TRANSFERS=16 DIST_DIR=./dist bash deploy/upload_s3.sh  # rclone，任意 S3 兼容端点（必填变量一个都不能少；只要发资源就不给 S3_ENTRY_DIR）
 
 # `upload_oss.sh` / `upload_s3.sh` / `deploy_k8s.sh` 要用的 CLI 不在各自脚本里装，统一由 install_tools.sh 取
 # （source 它只定义函数）；CI 也可以前置一步先预热缓存——命中的直接跳过，重复执行无害
@@ -702,27 +702,31 @@ bash deploy/install_tools.sh kubectl        # 只装指定的（可并列多个�
 | `NUXT_PUBLIC_MF_HOSTS` | — | **不由脚本传**：运行期变量，`docker run -e` / 编排注入——远程换版不重建宿主镜像，这正是把它留在运行期的原因 |
 | `GIT_COMMIT` / `SKIP_GIT_CHECK` | 否 | 指定 commit hash / 跳过"本地有未提交文件禁止构建"的门禁 |
 
-`deploy/upload_s3.sh` 是纯静态那条路的 S3 兼容写法（rclone），目录与缓存语义跟 `upload_oss.sh` 一致：非 HTML 进 `$S3_DIR` 打一年 `max-age`，HTML 进 `$S3_ENTRY_DIR` 打 `no-cache`。
+`deploy/upload_s3.sh` 是纯静态那条路的 S3 兼容写法（rclone），目录与缓存语义跟 `upload_oss.sh` 一致：非 HTML 进 `$S3_DIR` 打一年 `max-age`，HTML 进 `$S3_ENTRY_DIR` 打 `no-cache`（`S3_ENTRY_DIR` 不给就跳过 HTML 这步，只发资源）。脚本 `set -eu` 且**不兜任何默认值**，也没了 ossutil 那套旧名：下表「必填」的变量漏一个就让 bash 当场报 `S3_XXX: unbound variable` 退 1——CI 写死比脚本猜可靠。
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
-| `S3_ENDPOINT` | 是 | 端点，可带 `http://`（自建明文）；**内网就写内网端点**，脚本不猜 `-internal` 后缀；旧名 `TARGET_HOST` |
-| `S3_BUCKET` | 是 | 只填桶名，路径写进目录变量；旧名 `TARGET_BUCKET` |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 是 | 旧名 `ACCESS_KEY` / `ACCESS_SECRET` |
-| `S3_DIR` / `S3_ENTRY_DIR` | 是 | 版本资源目录 / 入口 HTML 目录（缺前导 `/` 会自动补）；旧名 `UPLOAD_DIR` / `UPLOAD_ENTRY_DIR` |
-| `DIST_DIR` | 否 | 产物目录，默认 `./dist`（generate 也可直接指 `.output/public`） |
-| `S3_PROVIDER` | 否 | rclone 的 S3 provider 名，默认 `Other`（纯 S3 协议：MinIO / RustFS / Ceph / SeaweedFS）；阿里云填 `Alibaba` |
-| `S3_FORCE_PATH_STYLE` | 否 | 默认 `true`。**阿里云必须传 `false`**：OSS 拒绝 path-style 请求（实测 `SecondLevelDomainForbidden: Please use virtual hosted style to access`） |
-| `S3_TRANSFERS` | 否 | 文件级并发（默认 16，checkers 取两倍）；要调分片阈值、区域之类，直接改脚本里的 `RCLONE_CONFIG_S3UPLOAD_*` |
+| `S3_ENDPOINT` | 是 | 端点，可带 `http://`（自建明文）；**内网就写内网端点**，脚本不猜 `-internal` 后缀 |
+| `S3_BUCKET` | 是 | 只填桶名，路径写进目录变量 |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 是 | 桶凭证 |
+| `S3_DIR` | 是 | 版本资源目录（缺前导 `/` 会自动补） |
+| `S3_ENTRY_DIR` | 否 | 入口 HTML 目录；不给就跳过 HTML 上传（此时 HTML 哪儿都不去——资源那步是 `--exclude "*.html"`） |
+| `DIST_DIR` | 是 | 产物目录，`./dist`（generate 也可直接指 `.output/public`） |
+| `S3_PROVIDER` | 是 | rclone 的 S3 provider 名：纯 S3 协议（MinIO / RustFS / Ceph / SeaweedFS）填 `Other`；阿里云填 `Alibaba` |
+| `S3_FORCE_PATH_STYLE` | 是 | 自建桶填 `true`。**阿里云必须填 `false`**：OSS 拒绝 path-style 请求（实测 `SecondLevelDomainForbidden: Please use virtual hosted style to access`） |
+| `S3_TRANSFERS` | 是 | 文件级并发（常用 16，checkers 取两倍）；要调分片阈值、区域之类，直接改脚本里的 `RCLONE_CONFIG_S3UPLOAD_*` |
 | `S3_DRY_RUN` | 否 | 带 `--dry-run` 空跑一遍，用来看"哪些文件会落到哪个 key" |
 | rclone 本体 | 否 | 不在本脚本里取包：`source deploy/install_tools.sh` + `ensure_rclone`，二进制路径从 `${RCLONE_BIN}` 拿（缓存目录 `TOOLS_HOME`，判据与钉版的理由见下节） |
 
 两个实现上的坑（实测）：rclone 的连接字符串 `:s3,endpoint=host:9000,...:` 会被 endpoint 里的冒号撞上它自己的分隔符，host 被切坏后报 `is a file not a directory`，所以 remote 和 backend 参数全走 `RCLONE_CONFIG_S3UPLOAD_*` 环境变量；`no_check_bucket` 必须为真——桶不存在（多半是端点或桶名写错）时 rclone 会顺手发 `CreateBucket`。
 
-`deploy/install_tools.sh` 是 rclone / ossutil / kubectl 三个发布期 CLI 的唯一获取处：上面三个脚本 `source` 它再调 `ensure_rclone` / `ensure_ossutil` / `ensure_kubectl`（被 source 时只定义函数，脚本级 `set -e` 与安装动作只在独立执行那条路径上发生），装完导出 `<TOOL>_BIN` 绝对路径供调用方使用。落盘只有一条路径、没有中间文件，靠两条实测来的规矩兜住：
+手动验一把不用手搓变量：`bash test/script/upload_s3.sh`（`test/script/` 下只是调用入口，不是断言测试）。它现造一个最小产物目录（`_nuxt/*.js|css` + `index.html` + `login/index.html`，够看过滤规则按 basename 命中任意深度），把上面那些变量摆成一个 `env` 块再调真脚本，跑完删临时目录。默认 `S3_DRY_RUN=1` 空跑，所以随便敲不会碰桶；`S3_ENDPOINT=<本地 minio> S3_DRY_RUN= bash test/script/upload_s3.sh` 就是真上传，`S3_ENTRY_DIR= ` 那轮可以看"只发资源"跳过 HTML 的行为。
+
+`deploy/install_tools.sh` 是 rclone / ossutil / kubectl 三个发布期 CLI 的唯一获取处：上面三个脚本 `source` 它再调 `ensure_rclone` / `ensure_ossutil` / `ensure_kubectl`（被 source 时只定义函数，脚本级 `set -e` 与安装动作只在独立执行那条路径上发生），装完导出 `<TOOL>_BIN` 绝对路径供调用方使用。落盘只有一条路径、没有中间文件，靠三条实测来的规矩兜住：
 
 - 缓存判据是**跑一次认它的输出**：本机实测 0 字节但带执行位的文件跑起来是"无输出 + 退 0"，只看 `-x` 或退出码都会把坏缓存当好缓存，接着整条上传静默空跑（PUT 数为 0、脚本还退 0）。PATH 里现成的同名命令不参与判断——基座自带的版本不可控，让它抢先命中等于绕开下面的钉版。
-- 验不过就地删掉再重下：坏文件留着下次照样过不了判据，纯属白跑。半截状态因此进不了缓存，重跑天然幂等，不需要 `.part` 那套两段式落盘。curl 的 `--retry` 覆盖不了 error 56（recv failure），必须配 `--retry-all-errors`（curl ≥ 7.71）；而重试仍可能拿到截断响应，所以下完还得再认一次输出。取 zip 时内层目录带版本号（`current.zip` 解出 `rclone-v1.76.0-linux-amd64/`），解包路径只能走通配 `*/rclone`——硬拼目录名会 `filename not matched` 并静默产出空文件；重定向出来的文件没有执行位（644），必须先 `chmod` 才谈得上"能不能跑"。
+- 失败分支一律就地删干净再重下（下载失败、解包取不到、空响应、认不出身份四种都删）：坏文件留着下次照样过不了判据，纯属白跑。取包**不带任何重试**：`curl` 一次机会，断了就非零退出、就地删干净，"重跑这一步"本身就是重试机制。不把 `--retry` 系列请回来是有意的——它只兜超时和 408/429/5xx，连 error 56（recv failure）/35（TLS reset）都要 `--retry-all-errors`（curl ≥ 7.71）才覆盖，而在同一条命令里重试等于 60MB 整包从头重传：本机取 `dl.k8s.io` 实测六次有五次被中途 RST，认全一次要跑满五分钟，还顺手把"这环境取不动外网"这件该摆在 CI 台面上的事藏成日志里几行沉默。副作用是半截货不可能进缓存（截断必定让 curl 非零退出），也就用不着 `.part` 那套两段式落盘；代价是同一件事得由人或流水线重跑一遍，别指望脚本自己扛。下完仍然要认一次输出，防的不再是截断，而是"200 但取回来的不是这个二进制"。取 zip 时内层目录带版本号（`current.zip` 解出 `rclone-v1.76.0-linux-amd64/`），解包路径只能走通配 `*/rclone`——硬拼目录名会 `filename not matched` 并静默产出空文件；落盘出来的文件没有执行位（644），必须先 `chmod` 才谈得上"能不能跑"。
+- "只有 0 字节"是一类独立失败，单独报、单独说清重跑有没有用：`curl -f` 只把 ≥400 当失败，204 和 `200 + Content-Length: 0` 算成功——实测 `curl -fsSL file:///dev/null -o x` 退 0 而 `x` 是 0 字节（代理放行、内网镜像没这个包就是这么回）。这种货 chmod 得上、跑起来"无输出 + 退 0"，判据挡不住，所以 `chmod` 之前先看 `-s`，单独报"空响应，查代理/镜像"——它不是网络抖动，重跑治不了。认不出身份那句同理只说事实（`取回 N 字节，但输出里没有 '<关键字>'——那不是 <tool>`），不再许诺"重跑本步骤只治截断"，因为这条路上根本没有截断。报尺寸别用 `stat -c`（GNU 专有，BusyBox/BSD 上直接失败）：旧写法 `stat -c %s … || echo 0` 会把 60MB 的健康二进制说成"只有 0 字节"，改 `wc -c <`；自证那一步的 stderr 也不再 `2>/dev/null` 吞掉——架构不符（这里只钉 amd64）时 bash 会把 ELF 当脚本读、吐一串"未找到命令"，这句话得让用户看见，否则只剩猜。
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
