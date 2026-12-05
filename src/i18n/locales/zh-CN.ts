@@ -30,6 +30,8 @@ const common = {
     noValue: '—',
     remoteNotConfigured: '未配置联邦宿主（NUXT_PUBLIC_MF_HOSTS 为空）',
     remoteLoadFailed: '远程组件加载失败，请确认提供方在线且版本匹配',
+    mockFlag: 'MOCK 模式',
+    mockFlagHint: '接口由前端替身提供，未连接后端',
 } as const
 
 const error = {

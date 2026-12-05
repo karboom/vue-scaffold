@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { sessionStore } from '@/store'
 import { persistLocale, uiLocaleOf } from '@/i18n'
+import MockBadge from '@/components/shell/MockBadge.vue'
 import * as log from '@/utils/log'
 
 /**
@@ -46,5 +47,7 @@ watch(
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>
+    <!-- 全局一处挂载：登录、404、各布局页都能看到 mock 角标，页面无需各自实现 -->
+    <MockBadge />
   </UApp>
 </template>

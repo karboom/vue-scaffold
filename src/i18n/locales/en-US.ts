@@ -13,6 +13,8 @@ export const enUS: MessageSchema = {
         noValue: '—',
         remoteNotConfigured: 'No federation host configured (NUXT_PUBLIC_MF_HOSTS is empty)',
         remoteLoadFailed: 'Failed to load the remote component; make sure the provider is online and versions match',
+        mockFlag: 'MOCK MODE',
+        mockFlagHint: 'API served by front-end mocks, no backend attached',
     },
     layout: {
         search: 'Search',
