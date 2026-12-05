@@ -6,6 +6,10 @@ import { configDefaults, defineConfig } from 'vitest/config'
 /**
  * 单测配置：alias 与 Nuxt 保持一致；@/platform 显式指向 src/adapter/platform.ts，
  * 不经过 Nuxt 插件替换，直接吃里面的浏览器默认实现，因此不需要启动 Nuxt 运行时。
+ *
+ * 性能基准与单测同仓同配置：perf 一轮实测 1s，且只打印数字不做阈值判定，
+ * 所以它可以安全留在 `test:unit` 的收集范围里（单独跑它用 `npm run test:perf`，位置参数就是路径过滤）。
+ * 需要 node 环境的基准文件在顶部自己写 `// @vitest-environment node`，不在配置里分叉。
  */
 export default defineConfig(({ mode }) => {
     // 第三参传空串 = 不做 VITE_ 前缀过滤，自定义开关变量才能读到
@@ -27,7 +31,7 @@ export default defineConfig(({ mode }) => {
         },
         test: {
             environment: 'jsdom',
-            include: ['test/unit/**/*.spec.ts'],
+            include: ['test/unit/**/*.spec.ts', 'test/perf/**/*.spec.ts'],
             exclude: [...configDefaults.exclude, 'test/e2e/**'],
         },
     }

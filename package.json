@@ -17,6 +17,7 @@
     "typecheck": "nuxt typecheck",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:perf": "vitest run --no-file-parallelism test/perf",
     "test:e2e": "npm run build:mf && npm run build && playwright test",
     "test:e2e:ui": "npm run build:mf && npm run build && playwright test --ui",
     "test:visual": "playwright test --project=visual",

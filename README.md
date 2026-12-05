@@ -147,13 +147,13 @@ docker build -f deploy/Dockerfile . && docker run --init -p 3173:80 <镜像>
 
 ```text
 nuxt.config.ts      # 唯一入口：ssr / css / alias / dir / modules / routeRules
-vitest.config.ts    # 单测 alias 与 Nuxt 对齐；@/platform 指向 adapter/platform.ts
+vitest.config.ts    # 单测与基准共用一份：alias 与 Nuxt 对齐，@/platform 指向 adapter/platform.ts
 env.d.ts            # ImportMetaEnv 与 RouteMeta 声明
 eslint.config.mjs   # 只管对错（禁业务直连 mock）；格式让位 prettier
 .prettierrc.json    # 格式真源：.ts 缩进 4 / .vue 缩进 2，无分号、单引号、printWidth 120
 
 src/                # 页面、组件、store、api、适配层都在这里
-├─ app.vue          # 根组件：UApp + NuxtLayout + useHead + locale watcher
+├─ app.vue          # 根组件：UApp + NuxtLayout + useHead + locale watcher + MockBadge
 ├─ main.css         # Tailwind v4 + Nuxt UI 主题入口
 ├─ assets/          # logo.svg
 ├─ api/             # client.ts 应用级 http + socket｜types 仅类型｜real 真实实现｜mock 同签名替身
@@ -161,7 +161,8 @@ src/                # 页面、组件、store、api、适配层都在这里
 ├─ components/
 │  ├─ action/       # ReadData / Detail / Confirm / Button（一类交互一个组件）
 │  ├─ federation/   # Remote.vue：远程模块加载壳；RemotePage.vue：远程路由通用桩（排除自动注册）
-│  └─ layouts/      # default.vue + 布局 store
+│  ├─ layouts/      # default.vue + 布局 store
+│  └─ shell/        # MockBadge.vue：mock 模式全局角标（仅 VITE_API_MOCK=on 渲染）
 ├─ pages/           # index / login / chat / federation（各带同名 store.ts）+ [...path].vue 兜底页
 │                   # （/remote-about 由 remote-routes 清单直写，无页面文件——见「路由表直写远程」）
 ├─ federation/      # VITE_MF=provider 时被 expose 的远程组件（自包含，禁 import 宿主 internals）
@@ -178,7 +179,7 @@ src/                # 页面、组件、store、api、适配层都在这里
 public/             # 原样拷到产物根目录（favicon 等）
 .agents/skills/     # 约定真源：vue-scaffold/SKILL.md
 .aider-desk/skills  # 手工软链：ln -s ../.agents/skills .aider-desk/skills（.aider* 不入库）
-test/               # unit/ Vitest｜e2e/ Playwright（fixtures.ts + *.spec.ts + visual/ 快照基线）
+test/               # unit/ Vitest｜perf/ 性能基准｜e2e/ Playwright（fixtures.ts + *.spec.ts + visual/ 快照基线）
 docs/llm-review.md  # LLM 评审打分与可复现 prompt
 deploy/             # 唯一 Dockerfile（nginx + Nitro）+ cache.Dockerfile + nginx.conf + entrypoint.sh + 发布脚本
 ```
@@ -321,6 +322,8 @@ alias 按前缀匹配、先命中先用，长键必须排在 `@` 之前。`nuxt.
 | `@/api/types/*` | `src/api/types/*`（固定） |
 | `@/api/*` | `VITE_API_MOCK=on` 时 `src/api/mock/*`，否则 `src/api/real/*` |
 | `@/*` | `src/*` |
+
+`VITE_API_MOCK=on` 的构建会在页面右下角常驻「MOCK 模式」角标（`src/components/shell/MockBadge.vue`，`pointer-events-none` 不挡操作，覆盖登录 / 404 / 各布局页）：接口行为异常时先看角标，再怀疑后端。
 
 业务代码统一从领域入口导入；直接 import real/mock 由 ESLint 拦住：
 
@@ -574,6 +577,7 @@ test/unit/pages/index.spec.ts     # 首页 store：详情抽屉编排、骨架�
 test/unit/utils/log.spec.ts       # error 上报槽位：未注入零开销、只喂 error、上报器炸了不外抛
 test/unit/adapter/remote.spec.ts  # 联邦宿主：清单解析、工厂形态归一、init 幂等、失败不入缓存
 test/unit/adapter/mf-manifest.spec.ts # 远程路由清单：组装、name 归一、校验抛错
+test/perf/utils-io.perf.spec.ts       # IOCtx 开销账（只打印不判定）：run ≈ 一次 abort 派发、payload 无关
 test/e2e/example.spec.ts          # 首页布局冒烟 + 四件套链路（Button → Detail → ReadData → Confirm）
 test/e2e/login.spec.ts            # 四条登录链路（route 桩把 method 回显进 token）
 test/e2e/not-found.spec.ts        # 404 兜底页
@@ -587,6 +591,14 @@ test/e2e/visual/pages.spec.ts     # 视觉回归基线（login / 列表 / 详情
 - 单测由 `vitest.config.ts` 收集，`@/platform` 直接吃浏览器默认实现，不经 Nuxt 插件。
 - e2e 由 `playwright.config.ts` 驱动，被测对象必须是构建产物：`npm run build` 后起 Nitro server（`E2E_PORT` 可换端口，避免撞上常驻 dev server）。`test/e2e` 用独立 tsconfig。
 - Playwright config 已把 context locale 钉为 `zh-CN`，seed 再落一次，用例不随运行环境语言漂移。
+
+### 性能基准
+
+`test/perf` 是一本"改完顺手跑一下"的账，不是闸门。`npm run test:perf`（带 `--no-file-parallelism` 串行跑，免得并发 worker 把 p95 量成邻居负载）打印 p50/p95/p99 与吞吐，**不做阈值判定**：绝对耗时随机器频率与负载整倍漂移，写成 CI 断言的下场是阈值越调越宽、最后闸门只剩仪式——真要上回归门禁，得先谈采样协议（绑机器、绑基线）。
+
+- **采样口径**：µs 级被测成批计时（`ops`）× 多轮取分位数（`runs`），p50 看典型成本、p95 看偶发抖动；返回 thenable 才 `await`，否则计进窗口的是微任务调度而不是被测本身。
+- **环境**：基准文件顶部写 `// @vitest-environment node`——纯状态机不需要 DOM，jsdom 还会把 `AbortController` / `performance` 换成它自己的实现，量到的就不是 V8 原生那条路。共享配置不动，环境由文件自己声明。
+- **加新基准**：新建 `test/perf/*.spec.ts` 即被收集（约 1s，`test:unit` 顺带跑一遍但永远不会因此变红）。每条 `measure` 旁留一个语义锚点断言（如 `expect(io.status)`），否则可能在给空转记账；对比路径的准备数据要放在计时窗口外，漏一个 `slice` 进 executor，数字立刻骗过自己。
 
 ### 视觉回归
 
@@ -608,6 +620,7 @@ test/e2e/visual/pages.spec.ts     # 视觉回归基线（login / 列表 / 详情
 | `npm run generate` | 静态构建（SSG）→ `.output/public/` |
 | `npm run typecheck` | `nuxt typecheck` |
 | `npm run test:unit` / `test:unit:watch` | Vitest 单次执行 / watch |
+| `npm run test:perf` | 单独串行跑性能基准，只打印耗时账（不做阈值判定） |
 | `npm run test:e2e` | `build` + Playwright（对 Nitro server 跑用例） |
 | `npm run test:e2e:ui` / `test:e2e:report` | Playwright UI 模式 / 报告 |
 | `npm run test:visual` / `test:visual:update` | 视觉回归校验 / 重生成基线（均需先有构建产物） |
@@ -621,7 +634,7 @@ test/e2e/visual/pages.spec.ts     # 视觉回归基线（login / 列表 / 详情
 | `VITE_BASE_URL` | `/` | 路由基路径（相对路径，子路径部署填 `/sub-app/`）；资源前缀与它分开，见 `VITE_CDN_URL` |
 | `VITE_CDN_URL` | 空 | 资源前缀（绝对地址，构建期进 `app.cdnURL`）；留空 = 与页面同源，运行期 `NUXT_APP_CDN_URL` 可覆盖 |
 | `VITE_API_URL` | `/api` | axios `baseURL`；开 SSR 时必须绝对地址 |
-| `VITE_API_MOCK` | `off` | `on` 时仅 `@/api` 域实现指向 mock（传输层不替换） |
+| `VITE_API_MOCK` | `off` | `on` 时仅 `@/api` 域实现指向 mock（传输层不替换），页面右下角显示 MOCK 角标 |
 | `VITE_WS_URL` | `/user` | socket.io 连接地址 |
 | `VITE_LOG_REPORT_URL` | 空 | `log.error` 上报地址（相对 `VITE_API_URL` 的路径或绝对地址）；留空即关闭上报 |
 | `VITE_MF` | `off` | 联邦身份开关（构建期）：`provider` 时扫描 `src/federation/*.vue` 注入 exposes；`off` 时产物与纯应用一致 |
